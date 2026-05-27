@@ -1,6 +1,6 @@
 project:
   type: default
-  output-dir: public
+  output-dir: docs
 
 format:
   revealjs: default
