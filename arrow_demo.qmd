@@ -1,0 +1,323 @@
+---
+title: "R Arrow Demo"
+author: "Nathaniel MacNell, DLH"
+format: revealjs
+editor: visual
+---
+
+## 1. Background
+
+Arrow is useful for working with huge datasets - data to large to fit in your computer's memory (or even on one computer at all). Here's the main advantages:
+
+-   **Speed -** it's fast! It achieves this by never actually loading the entire data set (only what's needed).
+
+-   **Scale** - the same code works when you're working on one computer or a spark cluster (just design more carefully for really big data).
+
+-   **Intuitive** - it uses dplyr verbs, so your workflow can stay almost the same.
+
+This is a Quarto presentation - open the .qmd version to edit and run the code.
+
+## 2. Project setup
+
+First let's install the arrow package. Set setup=TRUE if you run this yourself.
+
+```{r install}
+
+# set to TRUE if you are running this on your own the first time
+setup=FALSE
+
+if(setup) {
+  install.packages('arrow')
+  install.packages('dplyr')
+}
+
+library(arrow)
+library(dplyr)
+```
+
+## 3. Design the demo datset
+
+We need to build a huge dataset to work with, so let's generate one.
+
+-   We'll start by writing a function to generate some .parquet files to play with.
+
+```{r design_dataset}
+
+# set these options based on your computer
+data_path = 'data/example_data'
+n_per_segment = 1e6
+x_effects = rnorm(n=100)  # these will be the coefficients
+
+create_segment = function(segment) {
+    
+  # create 100 x variables
+  x = data.frame(1:100 %>% purrr::map(~rnorm(n=n_per_segment))) %>%
+    setNames(paste0('x',1:100))
+  # get a quick-to-calculate Y
+  y = rowSums(t(t(as.matrix(x)) * x_effects)) + rnorm(n=n_per_segment)
+    
+  # create output dataset
+  result = data.frame(
+    segment = segment,
+    id = paste0(segment, '_', n_per_segment),
+    y,
+    x
+  )
+  write_parquet(result, sink=file.path(
+    data_path, paste0('segment',segment,'.parquet')
+  ))
+  
+}
+```
+
+## 4. Build dataset
+
+Now that we've designed the segments, I'm built 100 for the demo to get a dataset bigger than my computer's memory (80GB). They're about 800MB each, so set dataset_segments based on your own free disk space (and make sure to delete them later!).
+
+```{r build_dataset}
+
+# build one at a time like this (if needed)
+# create_segment(segment=1)
+
+# build a bunch at once (800MB each, decrease dataset_segments if needed)
+dataset_segments = 10
+
+if(setup) {
+  purrr::walk(81:100, create_segment,
+           .progress='Building segments')
+}
+
+```
+
+## 5. Working with a single .parquet file
+
+A single parquet file works much like a .csv or a .rds file. Open it with read_parquet()
+
+```{r single_file}
+
+# load the file
+dat = read_parquet('data/example_data/segment1.parquet')
+
+# notice that it's just a regular tbl/data.frame
+class(dat)
+
+```
+
+## 6. Comparing to .csv
+
+Let's try saving to a .csv to see the differences in read/write times for this example dataset.
+
+-   The differences are greater (i.e. parquet is better) with:
+
+    -   A slower disk (network drive/HDD)
+
+    -   More repetition there is in the data set (for instance repeated study ids, dates, categorical variables, etc.)
+
+```{r csv_vs_parquet}
+
+# notice how slow the default .csv read/writer is compared
+# to how quickly we were able to read/write the individual file
+# segmnents with parquet
+if(setup) {
+  system.time({write.csv(dat, file='data/segment1a.csv')})
+  system.time({dat2 = read.csv(file='data/segment1a.csv')})
+}
+
+# the readr version is better than the base version
+system.time(readr::write_csv(dat, file='data/segment1b.csv'))
+system.time({dat2=readr::read_csv('data/segment1b.csv')})
+
+# parquet is maybe 2-3x faster than improved readr csv
+system.time(write_parquet(dat, sink='data/segment1c.parquet'))
+system.time({dat3=read_parquet('data/segment1c.parquet')})
+
+```
+
+## 7. Loading .parquet collections
+
+The best way to use parquet is with a collection of files stored in a common folder. Arrow is able to treat this folder of files as one "virtual" dataset - without having to actually load any of the files.
+
+-   It only loads the data it needs, when it needs it.
+
+-   We can also control what gets loaded and when (for example, if we know we actually want some data loaded to memory for re-use instead of just needing it for one calculation).
+
+```{r parquet_collection}
+
+# notice we point the reader to the containing folder
+dat = open_dataset('data/example_data') 
+
+# the resulting object is not a data frame...
+class(dat)
+
+# but, many of the data.frame things still work as expected
+# as long as they are about the dataset itself
+nrow(dat)
+names(dat) %>% head(20)
+
+# these doesn't work - what gives?
+mean(dat$x1)
+if(FALSE) {  # these will error out
+  mean(dat[x1])
+  mean(dat[[x1]])
+}
+```
+
+## 8. Working with parquet collections
+
+The easiest way to work with parts of a dataset (i.e. variables) is by using dplyr verbs:
+
+-   pull() can always be used to get out individual variables (to enable using any regular R code)
+
+-   BUT if you can figure out a way to do it with dplyr verbs, it will be faster
+
+```{r collection_ops}
+
+# approach 1: dplyr and then base R, this is fine
+dat %>% pull(x1) %>%
+  mean()
+
+# approach 2: all within dplyr, this will work better
+#             when you scale to huge datasets
+# (it also helps you parallelize operations, more on this below)
+dat %>%
+  summarize(x1_mean = mean(x1)) %>%
+  collect()  # huh? why do we need this?
+
+```
+
+## 9. Using collect()
+
+You control when an operation runs using collect(). Until this is added to the chain, you're just setting up a virtual operation. This is helpful because you can define your workflow and then decide when the computation actually happens later (for example, if you have a branching data flow with different data subsets like a sensitivity analysis, etc.)
+
+```{r collect}
+
+# define 2 virtual subsets
+subset1 = dat %>% filter(x2 < 0)
+subset2 = dat %>% filter(x2 >= 0)
+
+# run something on each
+subset1 %>% summarize(x1_mean = mean(x1)) %>% collect()
+subset1 %>% summarize(x1_mean = mean(x1)) %>% collect()
+
+# example of reformatting to use dplyr tools
+dat %>%
+  group_by(x2 < 0) %>%
+  summarize(x1_mean = mean(x1)) %>% collect()
+
+```
+
+## 10. Using collect() effectively
+
+Before you run collect(), arrow figures out what data it actually needs to load for the calculation. You can help make this explicit in the core by moving all of your filter() and select() operations before the collect() statement.
+
+-   Always do collect() as late as possible in the chain - this helps load less data, which runs faster.
+
+```{r collect_example}
+
+# let's say we want to find mean y by quantiles of x1 where x2 is above zero, and then where x3 is above it's own mean. We'll do the collect as late as possible - notice that it has to be before we create the derived statistic for x3's mean (since this variable doesn't exist at the "individual record" level)
+
+dat %>%
+  # make dataset as small as we can before collect
+  select(y, x1, x2, x3) %>%
+  mutate(x3_mean = mean(x3)) %>%   # notice that this is ok above collect
+  filter(x2 > 0, x3 > x3_mean) %>%
+  collect() %>%  # run collect after all select and filter code
+  mutate(
+    # this part won't work without running collect() first
+    x1_quantile = ntile(x1, 10)
+  ) %>%
+  group_by(x1_quantile) %>%  # this part needs quantiles, so it has to go here
+  summarize(
+    y_mean = mean(y)
+  )
+
+```
+
+## 11. Using Feather
+
+Feather is the other format supported by the arrow package. This format is great for:
+
+-   Storing a data set temporarily on disk where you need really fast read/write. (the data must small enough for all of it to fit in the computer's memory at once).
+
+-   When you need to convert data between python and R without using something like *reticulate*. (This is useful if you have to use multiple servers/environments with access to the same file system).
+
+    ```{r feather}
+
+    # can directly pipe (fast and saves memory)
+    open_dataset('data/segment1c.parquet') %>% 
+      write_feather('data/segment1d.feather')
+
+    ```
+
+## 12. Feather features
+
+Besides speed, the main benefit of using feather is readability; you can use the exact same approach as the parquet files:
+
+```{r feather_ops}
+
+# note that we can also do out-of-memory operatious with feather as well
+open_dataset('data/segment1d.feather', format='feather') %>%
+  select(x1) %>%
+  filter(x1>0) %>%
+  summarize(x1_mean = mean(x1)) %>%
+  collect()
+
+
+```
+
+## 13. Efficient operations with across()
+
+You can use arrow to indirectly parallelize operations that are I/O (input/output) intensive but not actually what compute (i.e. calculation)-intensive. For example, we can quickly get the means of each of our x1-x100 variables.
+
+```{r across_ops}
+
+x_means = open_dataset('data/example_data/') %>%
+  summarize(
+    # ~ f(.x) works like function(.x) { f(.x) }
+    across(contains('x'), ~mean(.x))
+  ) %>%
+  collect()
+```
+
+## 14. Putting a big dataset into regular R code
+
+You can also chain things into base R functions, for instance fitting a model on a large dataset.
+
+-   Notice that in this example I haven't explicitly used collect(), so we aren't ever loading the entire 80 GB dataset into memory, but we still have to load enough to do the glm call.
+
+-   In practice, you may have to play around with different approaches depending on how memory-hungry your target function is.
+
+```{r base_chain}
+
+# let's fit a linear model with 100 million degrees of freedom
+open_dataset('data/example_data') %>%
+  select(y, x1:x3) %>%
+  glm(y ~ x1 + x3 + x3, data=.)
+
+```
+
+## 15. Other useful arrow functions
+
+These functions are useful to know about:
+
++--------------------------------------------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| Function                                   | Use case                                                                                                                                                                                                                                                                           |
++============================================+====================================================================================================================================================================================================================================================================================+
+| compute()                                  | If you're working in spark, this is like collect() but saves the result in spark memory - so you can use the memory across the entire cluster instead of just one machine.                                                                                                         |
++--------------------------------------------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| left_join(), inner_join(), right_join(), \ | All dplyr joins work as expected  - without having to load each dataset into memory. The results can also be stored virtually. This means you can do most join operations among huge datasets without further workup.                                                              |
+| full_join()                                |                                                                                                                                                                                                                                                                                    |
++--------------------------------------------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| semi_join(), anti_join()                   | These are like filter() that enable you to use the join_by interface, this is really great for doing fuzzy filters like making sure dates overlap in specific ranges for each person within a certain amount without having to create a bunch of temporary variables and data sets |
++--------------------------------------------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| glimpse()                                  | Works like str(), useful to print info about a dataset quickly                                                                                                                                                                                                                     |
++--------------------------------------------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+| intersect(), union(),\                     | For combining datasets with the same columns: union_all works like rbind(), intersect() gets things in both datasets, union() get everything with duplicates removed, and setdiff() gets the differences.                                                                          |
+| union_all(), setdiff()                     |                                                                                                                                                                                                                                                                                    |
++--------------------------------------------+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
+
+## 16. Further reading
+
+<https://r4ds.hadley.nz/arrow.html> (more examples and practice exercises)
+
+<https://arrow.apache.org/docs/r/reference/acero.html> (Things that work with arrow; especially see "Function Mappings" - these are all the functions that will work within a mutate() step performed on an open_dataset() source without having to do collect() first.)
