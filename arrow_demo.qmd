@@ -2,20 +2,26 @@
 title: "R Arrow Demo"
 author: "Nathaniel MacNell, DLH"
 format: revealjs
+execute:
+  echo: true
 editor: visual
+revealjs:
+    width: 1920
+    height: 1080
+    margin: 0.1
+    min-scale: 0.2
+    max-scale: 1.0
 ---
 
 ## 1. Background
 
-Arrow is useful for working with huge datasets - data to large to fit in your computer's memory (or even on one computer at all). Here's the main advantages:
+Arrow is useful for working with huge datasets - data too large to fit in your computer's memory (or even on one computer at all). Here's the main advantages:
 
 -   **Speed -** it's fast! It achieves this by never actually loading the entire data set (only what's needed).
 
 -   **Scale** - the same code works when you're working on one computer or a spark cluster (just design more carefully for really big data).
 
 -   **Intuitive** - it uses dplyr verbs, so your workflow can stay almost the same.
-
-This is a Quarto presentation - open the .qmd version to edit and run the code.
 
 ## 2. Project setup
 
@@ -35,7 +41,7 @@ library(arrow)
 library(dplyr)
 ```
 
-## 3. Design the demo datset
+## 3. Design the demo dataset {.scrollable}
 
 We need to build a huge dataset to work with, so let's generate one.
 
@@ -72,7 +78,7 @@ create_segment = function(segment) {
 
 ## 4. Build dataset
 
-Now that we've designed the segments, I'm built 100 for the demo to get a dataset bigger than my computer's memory (80GB). They're about 800MB each, so set dataset_segments based on your own free disk space (and make sure to delete them later!).
+Now that we've designed the segments, I built 100 for the demo to get a dataset bigger than my computer's memory (80GB). They're about 800MB each, so set dataset_segments based on your own free disk space (and make sure to delete them later!).
 
 ```{r build_dataset}
 
@@ -103,7 +109,7 @@ class(dat)
 
 ```
 
-## 6. Comparing to .csv
+## 6. Comparing to .csv {.scrollable}
 
 Let's try saving to a .csv to see the differences in read/write times for this example dataset.
 
@@ -133,7 +139,7 @@ system.time({dat3=read_parquet('data/segment1c.parquet')})
 
 ```
 
-## 7. Loading .parquet collections
+## 7. Loading .parquet collections {.scrollable}
 
 The best way to use parquet is with a collection of files stored in a common folder. Arrow is able to treat this folder of files as one "virtual" dataset - without having to actually load any of the files.
 
@@ -162,7 +168,7 @@ if(FALSE) {  # these will error out
 }
 ```
 
-## 8. Working with parquet collections
+## 8. Working with parquet collections {.scrollable}
 
 The easiest way to work with parts of a dataset (i.e. variables) is by using dplyr verbs:
 
@@ -185,7 +191,7 @@ dat %>%
 
 ```
 
-## 9. Using collect()
+## 9. Using collect() {.scrollable}
 
 You control when an operation runs using collect(). Until this is added to the chain, you're just setting up a virtual operation. This is helpful because you can define your workflow and then decide when the computation actually happens later (for example, if you have a branching data flow with different data subsets like a sensitivity analysis, etc.)
 
@@ -206,7 +212,7 @@ dat %>%
 
 ```
 
-## 10. Using collect() effectively
+## 10. Using collect() effectively {.scrollable}
 
 Before you run collect(), arrow figures out what data it actually needs to load for the calculation. You can help make this explicit in the core by moving all of your filter() and select() operations before the collect() statement.
 
@@ -233,7 +239,7 @@ dat %>%
 
 ```
 
-## 11. Using Feather
+## 11. Using Feather {.scrollable}
 
 Feather is the other format supported by the arrow package. This format is great for:
 
@@ -279,7 +285,7 @@ x_means = open_dataset('data/example_data/') %>%
   collect()
 ```
 
-## 14. Putting a big dataset into regular R code
+## 14. Putting a big dataset into regular R code {.scrollable}
 
 You can also chain things into base R functions, for instance fitting a model on a large dataset.
 
@@ -296,7 +302,7 @@ open_dataset('data/example_data') %>%
 
 ```
 
-## 15. Other useful arrow functions
+## 15. Other useful arrow functions {.scrollable}
 
 These functions are useful to know about:
 

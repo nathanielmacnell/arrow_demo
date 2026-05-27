@@ -1,0 +1,6 @@
+project:
+  type: default
+  output-dir: public
+
+format:
+  revealjs: default
