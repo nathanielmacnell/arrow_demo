@@ -1,0 +1,129 @@
+---
+title: "Spark Demo"
+author: "Nathaniel MacNell, DLH"
+format: html
+editor: visual
+---
+
+## Arrow and Spark
+
+In this demo extension, we'll show what it looks like when you use arrow in a spark environment.
+
+```{r install}
+setup = FALSE
+if(setup) {
+  install.packages('arrow')
+  install.packages('sparklyr')
+}
+
+library(sparklyr)
+library(arrow)
+
+```
+
+## Connecting to Spark
+
+In real-world usage, you'd run a command like this to connect to an existing spark instance that will handle your computation. For this example, we can simulate this behavior by running a "local" spark environment.
+
+```{r}
+
+if(setup) {
+  spark_install(version='3.3')
+}
+
+# to run this on your own, you need to install a matching version of Java. JDK17 matches Spark 3.3
+Sys.setenv(JAVA_HOME = "/Library/Java/JavaVirtualMachines/jdk-17.jdk/Contents/Home")
+
+config <- spark_config()
+config$`spark.executor.memory` <- "4G"
+config$`spark.driver.memory` <- "4G"
+
+# normally, your spark_connect() will
+# have a bunch more settings for
+# your actual cluster
+sc <- spark_connect(version='3.3.4', master = "local", config=config)
+```
+
+## Inspecting the spark cluster
+
+You can see your local cluster info by going to:
+
+<http://localhost:4040>
+
+## Loading data
+
+The performance won't be great because we're not using a real cluster, but we can see the commands of interest.
+
+When you're working in spark through R, the datasets live "inside" spark and we have an alias called sparkdf
+
+```{r}
+
+# load into a table called
+# demo_table
+sparkdf <- spark_read_parquet(
+  sc, 
+  name = "demo_table", 
+  path = "data/segment1c.parquet"
+) 
+```
+
+## Accessing data through R
+
+We can use the sparkdf object we created as if it was a "virtual" R data object, just as before. Notice that for this version we didn't actually need to call collect().
+
+```{r}
+
+# notice that sparkdf isn't really the
+# entire dataset, just like before
+object.size(sparkdf)
+
+library(dplyr)
+sparkdf %>%
+  summarize(x1_mean = mean(x1))
+
+```
+
+## Accessing data through spark
+
+We can also access the spark table through our spark context object.
+
+```{r}
+
+# we can also dig into our data using sql
+sdf_sql(sc, "SELECT x1 FROM demo_table") %>%
+  summarize(x1_mean = mean(x1))
+
+```
+
+## Building R labeled, spark-side tables
+
+If you want R-side references to stuff stored in Spark, you can do this using compute()
+
+```{r}
+
+temporary_x1 = sparkdf %>%
+  select(x1) %>%
+  compute()
+
+# notice that we haven't gotten the data yet
+object.size(temporary_x1)
+
+temporary_x1 %>%
+  summarize(mean_x1 = mean(x1))
+
+```
+
+## Building spark tables
+
+You can use SQL commands to create new tables defined within spark
+
+```{r}
+
+new_table <- sdf_sql(sc, "SELECT x1 FROM demo_table")
+
+# register in spark
+sdf_register(new_table, "new_table")
+
+# now we can manipulate using sql
+sdf_sql(sc, 'SELECT AVG(X1) FROM new_table')
+```
